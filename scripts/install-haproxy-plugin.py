@@ -68,8 +68,11 @@ if [ ! -d /usr/plugins/.git ]; then
 fi
 git -C /usr/plugins fetch --depth 1 https://github.com/biptec/opnsense-plugins.git {commit}
 git -C /usr/plugins checkout --detach FETCH_HEAD
-# Resolve runtime packages before the plugin Makefile queries their metadata.
-pkg install -y haproxy32 py313-haproxy-cli
+# opnsense-code may update libexpat independently of the Python in the
+# cached image. Keep the two packages from the same repository snapshot.
+# configd reads config.xml with pyexpat for every template render.
+pkg install -y expat python313 haproxy32 py313-haproxy-cli
+/usr/local/bin/python3 -c 'from xml.etree import ElementTree; ElementTree.fromstring("<opnsense/>")'
 make -C /usr/plugins/net/haproxy upgrade
 pkg info -e 'os-haproxy-*'
 version=$(pkg query '%v' os-haproxy)
@@ -81,21 +84,10 @@ case "{commit}" in
     *) echo "installed os-haproxy hash does not match requested commit" >&2; exit 1 ;;
 esac
 test -f /usr/local/opnsense/mvc/app/models/OPNsense/HAProxy/HAProxy.xml
-# pkg starts configd asynchronously. A socket alone does not establish
-# that the inline template action is ready, especially under QEMU.
-for attempt in 1 2 3 4 5 6; do
-    if configctl template reload OPNsense/HAProxy | grep -qx OK &&
-        test -s /usr/local/etc/haproxy.conf.staging; then
-        /usr/local/opnsense/scripts/OPNsense/HAProxy/setup.sh
-        /usr/local/sbin/haproxy -c -f /usr/local/etc/haproxy.conf.staging
-        exit 0
-    fi
-    sleep 3
-done
-echo "HAProxy template could not be generated" >&2
-# Restrict diagnostics to the rendering error. Do not dump guest settings.
-grep -i 'Inline action failed' /var/log/configd/latest.log | tail -3 >&2 || true
-exit 1
+# Verify actual generation before the provider acceptance tests configure
+# the service and run the native syntax check.
+configctl template reload OPNsense/HAProxy
+test -s /usr/local/etc/haproxy.conf.staging
 """
 
 
