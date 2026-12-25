@@ -54,7 +54,7 @@ def guest_exec(script):
             stderr = base64.b64decode(status.get("err-data", "")).decode(errors="replace")
             if status.get("exitcode", 1) != 0:
                 # Build output contains no credentials, but cap it to keep CI useful.
-                detail = (stderr or stdout)[-8000:]
+                detail = stdout[-5000:] + "\n" + stderr[-3000:]
                 raise RuntimeError(f"os-haproxy installation failed:\n{detail}")
             return stdout
         time.sleep(2)
@@ -68,6 +68,11 @@ if [ ! -d /usr/plugins/.git ]; then
 fi
 git -C /usr/plugins fetch --depth 1 https://github.com/biptec/opnsense-plugins.git {commit}
 git -C /usr/plugins checkout --detach FETCH_HEAD
+# opnsense-code may update libexpat independently of the Python in the
+# cached image. Keep the two packages from the same repository snapshot.
+# configd reads config.xml with pyexpat for every template render.
+pkg install -y expat python313 haproxy32 py313-haproxy-cli
+/usr/local/bin/python3 -c 'from xml.etree import ElementTree; ElementTree.fromstring("<opnsense/>")'
 make -C /usr/plugins/net/haproxy upgrade
 pkg info -e 'os-haproxy-*'
 version=$(pkg query '%v' os-haproxy)
@@ -79,6 +84,10 @@ case "{commit}" in
     *) echo "installed os-haproxy hash does not match requested commit" >&2; exit 1 ;;
 esac
 test -f /usr/local/opnsense/mvc/app/models/OPNsense/HAProxy/HAProxy.xml
+# Verify actual generation before the provider acceptance tests configure
+# the service and run the native syntax check.
+configctl template reload OPNsense/HAProxy
+test -s /usr/local/etc/haproxy.conf.staging
 """
 
 

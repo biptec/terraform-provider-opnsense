@@ -43,6 +43,8 @@ func (c *dataSourceClient) Configure(_ context.Context, req datasource.Configure
 
 type crudOperations[Model any, APIModel any] struct {
 	Name            string
+	Replacement     func(context.Context, *Model) (string, error)
+	Identity        func(*Model) haIdentity
 	Convert         func(*Model) (*APIModel, error)
 	Expand          func(*APIModel) (*Model, error)
 	Add             func(context.Context, *APIModel) (string, error)
@@ -128,18 +130,35 @@ func readResource[Model any, APIModel any](ctx context.Context, req resource.Rea
 	}
 	id := ops.GetID(&data)
 	remote, err := ops.Get(ctx, id)
-	if err != nil {
-		var notFound *errs.NotFoundError
-		if errors.As(err, &notFound) {
+	var missing *errs.NotFoundError
+	reattaching := errors.As(err, &missing)
+	if reattaching {
+		if ops.Replacement == nil {
 			resp.State.RemoveResource(ctx)
 			return
 		}
+		id, err = ops.Replacement(ctx, &data)
+		if err != nil {
+			resp.Diagnostics.AddError("Unable to resolve "+ops.Name+" on the HA peer", err.Error())
+			return
+		}
+		if id == "" {
+			resp.State.RemoveResource(ctx)
+			return
+		}
+		remote, err = ops.Get(ctx, id)
+	}
+	if err != nil {
 		resp.Diagnostics.AddError("Unable to Read "+ops.Name, err.Error())
 		return
 	}
 	state, err := ops.Expand(remote)
 	if err != nil {
 		resp.Diagnostics.AddError("Unable to Decode "+ops.Name, err.Error())
+		return
+	}
+	if reattaching && (ops.Identity == nil || ops.Identity(state) != ops.Identity(&data)) {
+		resp.Diagnostics.AddError("Unable to verify "+ops.Name+" on the HA peer", "The replacement no longer has the expected name and HA policy.")
 		return
 	}
 	ops.SetID(state, id)

@@ -37,7 +37,15 @@ func prepareFrontendCreate(_ context.Context, frontend *apihaproxy.Frontend) err
 }
 
 func (r *frontendResource) ops() crudOperations[frontendModel, apihaproxy.Frontend] {
+	identity := func(data *frontendModel) haIdentity {
+		return haIdentity{data.Name.ValueString(), data.HAPolicy.ValueString()}
+	}
 	return crudOperations[frontendModel, apihaproxy.Frontend]{
+		Identity: identity,
+		Replacement: lookupReplica(identity, r.client.Haproxy().SearchFrontend, func(row apihaproxy.Frontend) namedRemoteItem {
+			return namedRemoteItem{ID: row.UUID, Name: row.Name}
+		}),
+
 		Name:           "HAProxy Frontend",
 		Convert:        frontendModelToAPI,
 		Expand:         frontendAPIToModel,
