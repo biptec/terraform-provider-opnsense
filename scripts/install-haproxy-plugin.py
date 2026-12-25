@@ -81,19 +81,21 @@ case "{commit}" in
     *) echo "installed os-haproxy hash does not match requested commit" >&2; exit 1 ;;
 esac
 test -f /usr/local/opnsense/mvc/app/models/OPNsense/HAProxy/HAProxy.xml
-# The clean CI guest starts configd before plugin installation. Load the
-# newly installed actions and render the actual candidate, including when
-# the service is disabled. Never create an empty stand-in for the template.
-service configd restart
-test -S /var/run/configd.socket
-configctl template reload OPNsense/HAProxy
-if ! test -s /usr/local/etc/haproxy.conf.staging; then
-    echo "Missing HAProxy staging configuration after template render" >&2
-    pkg info -x '^(haproxy|python|py[0-9]+-(Jinja2|jinja2|haproxy-cli))' >&2 || true
-    grep -iE 'template|jinja|exception|error' /var/log/configd/latest.log | tail -12 >&2 || true
-    exit 1
-fi
-/usr/local/sbin/haproxy -c -f /usr/local/etc/haproxy.conf.staging
+# pkg starts configd asynchronously. A socket alone does not establish
+# that the inline template action is ready, especially under QEMU.
+for attempt in 1 2 3 4 5 6; do
+    if configctl template reload OPNsense/HAProxy | grep -qx OK &&
+        test -s /usr/local/etc/haproxy.conf.staging; then
+        /usr/local/opnsense/scripts/OPNsense/HAProxy/setup.sh
+        /usr/local/sbin/haproxy -c -f /usr/local/etc/haproxy.conf.staging
+        exit 0
+    fi
+    sleep 3
+done
+echo "HAProxy template could not be generated" >&2
+# Restrict diagnostics to the rendering error. Do not dump guest settings.
+grep -i 'Inline action failed' /var/log/configd/latest.log | tail -3 >&2 || true
+exit 1
 """
 
 

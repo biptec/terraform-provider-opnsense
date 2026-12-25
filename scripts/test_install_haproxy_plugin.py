@@ -18,9 +18,9 @@ class HAProxyInstallationTest(unittest.TestCase):
             "pkg install -y haproxy32 py313-haproxy-cli",
             "make -C /usr/plugins/net/haproxy upgrade",
             "product_hash",
-            "service configd restart",
             "configctl template reload OPNsense/HAProxy",
             "test -s /usr/local/etc/haproxy.conf.staging",
+            "/usr/local/opnsense/scripts/OPNsense/HAProxy/setup.sh",
             "/usr/local/sbin/haproxy -c -f /usr/local/etc/haproxy.conf.staging",
         ]
         positions = [script.index(step) for step in steps]
