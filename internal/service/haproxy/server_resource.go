@@ -36,7 +36,15 @@ func (r *serverResource) validateUniqueName(ctx context.Context, ownID string, d
 }
 
 func (r *serverResource) ops() crudOperations[serverModel, apihaproxy.Server] {
+	identity := func(data *serverModel) haIdentity {
+		return haIdentity{data.Name.ValueString(), data.HAPolicy.ValueString()}
+	}
 	return crudOperations[serverModel, apihaproxy.Server]{
+		Identity: identity,
+		Replacement: lookupReplica(identity, r.client.Haproxy().SearchServer, func(row apihaproxy.Server) namedRemoteItem {
+			return namedRemoteItem{ID: row.UUID, Name: row.Name}
+		}),
+
 		Name: "HAProxy Server", Convert: serverModelToAPI, Expand: serverAPIToModel,
 		Add: r.client.Haproxy().AddServer, Get: r.client.Haproxy().GetServer, Update: r.client.Haproxy().UpdateServer, Delete: r.client.Haproxy().DeleteServer,
 		GetID: func(d *serverModel) string { return d.ID.ValueString() }, SetID: func(d *serverModel, id string) { d.ID = types.StringValue(id) },
