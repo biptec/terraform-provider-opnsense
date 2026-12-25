@@ -54,7 +54,7 @@ def guest_exec(script):
             stderr = base64.b64decode(status.get("err-data", "")).decode(errors="replace")
             if status.get("exitcode", 1) != 0:
                 # Build output contains no credentials, but cap it to keep CI useful.
-                detail = (stderr or stdout)[-8000:]
+                detail = stdout[-5000:] + "\n" + stderr[-3000:]
                 raise RuntimeError(f"os-haproxy installation failed:\n{detail}")
             return stdout
         time.sleep(2)
@@ -68,6 +68,8 @@ if [ ! -d /usr/plugins/.git ]; then
 fi
 git -C /usr/plugins fetch --depth 1 https://github.com/biptec/opnsense-plugins.git {commit}
 git -C /usr/plugins checkout --detach FETCH_HEAD
+# Resolve runtime packages before the plugin Makefile queries their metadata.
+pkg install -y haproxy32 py313-haproxy-cli
 make -C /usr/plugins/net/haproxy upgrade
 pkg info -e 'os-haproxy-*'
 version=$(pkg query '%v' os-haproxy)
@@ -83,9 +85,15 @@ test -f /usr/local/opnsense/mvc/app/models/OPNsense/HAProxy/HAProxy.xml
 # newly installed actions and render the actual candidate, including when
 # the service is disabled. Never create an empty stand-in for the template.
 service configd restart
+test -S /var/run/configd.socket
 configctl template reload OPNsense/HAProxy
-test -s /usr/local/etc/haproxy.conf.staging
-configctl haproxy configtest
+if ! test -s /usr/local/etc/haproxy.conf.staging; then
+    echo "Missing HAProxy staging configuration after template render" >&2
+    pkg info -x '^(haproxy|python|py[0-9]+-(Jinja2|jinja2|haproxy-cli))' >&2 || true
+    grep -iE 'template|jinja|exception|error' /var/log/configd/latest.log | tail -12 >&2 || true
+    exit 1
+fi
+/usr/local/sbin/haproxy -c -f /usr/local/etc/haproxy.conf.staging
 """
 
 
