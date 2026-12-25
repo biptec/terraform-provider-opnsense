@@ -79,6 +79,13 @@ case "{commit}" in
     *) echo "installed os-haproxy hash does not match requested commit" >&2; exit 1 ;;
 esac
 test -f /usr/local/opnsense/mvc/app/models/OPNsense/HAProxy/HAProxy.xml
+# The clean CI guest starts configd before plugin installation. Load the
+# newly installed actions and render the actual candidate, including when
+# the service is disabled. Never create an empty stand-in for the template.
+service configd restart
+configctl template reload OPNsense/HAProxy
+test -s /usr/local/etc/haproxy.conf.staging
+configctl haproxy configtest
 """
 
 
